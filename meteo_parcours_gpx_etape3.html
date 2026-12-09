@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="fr"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#176b55"><title>Météo Parcours GPX – V2</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f4;color:#26332d;font:16px Arial,sans-serif}
+header{background:#176b55;color:white;padding:18px}header h1{margin:0 0 5px;font-size:1.35rem}
+main{max-width:950px;margin:18px auto;padding:0 12px}.panel{background:white;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 5px #0001}
+h2{font-size:1.08rem;margin:0 0 12px}.upload{background:#f7fbf8;border:2px dashed #9bb9ae;padding:16px;text-align:center;border-radius:9px}
+input,select{width:100%;padding:10px;border:1px solid #cbd5d0;border-radius:8px;font:inherit;background:white}
+label{display:block;font-weight:bold;font-size:.9rem;margin-bottom:6px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+#map{height:360px;border-radius:9px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:10px}
+.stat{background:#eef5f1;padding:12px;border-radius:8px}.stat b{display:block;color:#176b55;font-size:1.2rem}.stat span,.note{font-size:.82rem;color:#64716a}
+button{background:#176b55;color:white;border:0;border-radius:8px;padding:12px 16px;font-weight:bold;cursor:pointer}button:disabled{opacity:.45}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}.msg{font-size:.9rem;color:#52615a;margin-top:9px}
+.tablewrap{overflow-x:auto}.pause-list{display:grid;gap:10px;margin-top:12px}.pause-item{border:1px solid #dce5df;border-radius:9px;padding:12px;background:#fbfdfb}.pause-fields{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;align-items:end}.pause-item button{padding:9px 12px;background:#9a4038}.pause-item .pause-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.pause-item .pause-head strong{color:#176b55}@media(max-width:700px){.pause-fields{grid-template-columns:1fr 1fr}.pause-fields .wide{grid-column:span 2}}table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{text-align:left;padding:9px;border-bottom:1px solid #e5eae7;white-space:nowrap}th{background:#eef5f1}
+@media(max-width:620px){.grid{grid-template-columns:1fr 1fr}.grid .last{grid-column:span 2}#map{height:48vh;min-height:280px}.stats{grid-template-columns:1fr 1fr}.stat:last-child{grid-column:span 2}}
+@media(max-width:390px){.grid{grid-template-columns:1fr}.grid .last{grid-column:auto}}
+</style></head><body>
+<header><h1>Météo Parcours GPX</h1><div>Préparer la météo de votre randonnée à vélo</div></header>
+<main>
+<section class="panel"><h2>1. Importer un parcours GPX</h2><div class="upload">
+<p>Sélectionnez votre fichier de parcours (.gpx)</p><input id="file" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml">
+<div class="row" style="justify-content:center">
+<button id="reset" type="button" style="background:#5b6660">RAZ / Nouveau parcours</button>
+</div>
+<div id="status" class="msg">En attente d'un fichier GPX.</div></div></section>
+<section class="panel"><h2>2. Carte du parcours</h2><div id="map"></div>
+<div class="stats"><div class="stat"><b id="dist">—</b><span>Distance GPS</span></div><div class="stat"><b id="count">—</b><span>Points GPX</span></div><div class="stat"><b id="gain">—</b><span>Dénivelé positif estimé</span></div></div></section>
+<section class="panel"><h2>3. Départ et vitesse</h2><div class="grid">
+<div><label for="date">Date de départ</label><input id="date" type="date"></div>
+<div><label for="time">Heure de départ</label><input id="time" type="time" value="08:00"></div>
+<div class="last"><label for="speed">Vitesse moyenne (km/h)</label><input id="speed" type="number" min="1" max="60" step="0.5" value="20"></div>
+</div><p class="note">La vitesse est saisie manuellement. Le calcul utilise la distance GPS réelle ; le dénivelé n'est pas converti en kilomètres-effort.</p></section>
+<section class="panel"><h2>4. Intervalle des relevés</h2><div class="grid">
+<div><label for="interval">Intervalle</label><select id="interval"><option value="1">1 km</option><option value="2">2 km</option><option value="5" selected>5 km</option><option value="10">10 km</option><option value="20">20 km</option><option value="custom">Personnalisé</option></select></div>
+<div id="customBox" hidden><label for="custom">Intervalle personnalisé (km)</label><input id="custom" type="number" min="0.1" max="100" step="0.1" value="3"></div>
+</div><div class="row"><button id="calc" disabled>Calculer les horaires de passage</button><span id="calcStatus" class="msg">Chargez un GPX pour commencer.</span></div></section>
+<section class="panel"><h2>5. Gestion des pauses</h2>
+<p class="note">Ajoutez autant de pauses que nécessaire. Chaque pause peut être placée à une distance du départ ou à une heure précise. Les pauses décalent les horaires suivants.</p>
+<div class="grid">
+<div><label for="pauseMode">Position de la pause</label><select id="pauseMode"><option value="distance">Par distance (km)</option><option value="time">Par heure</option></select></div>
+<div id="pauseDistanceBox"><label for="pauseDistance">Distance depuis le départ (km)</label><input id="pauseDistance" type="number" min="0" step="0.1" value="50"></div>
+<div id="pauseTimeBox" hidden><label for="pauseTime">Heure de la pause</label><input id="pauseTime" type="time" value="12:00"></div>
+<div><label for="pauseType">Type de pause</label><select id="pauseType"><option>Ravitaillement</option><option>Repas</option><option>Boisson</option><option>Autre</option></select></div>
+<div><label for="pauseDuration">Durée (minutes)</label><input id="pauseDuration" type="number" min="1" max="600" step="1" value="15"></div>
+</div>
+<div class="row"><button id="addPause" type="button" disabled>Ajouter la pause</button><span id="pauseStatus" class="msg">Chargez un parcours GPX pour ajouter des pauses.</span></div>
+<div id="pauseList" class="pause-list"><p class="note">Aucune pause enregistrée.</p></div>
+</section>
+<section class="panel"><h2>6. Horaires estimés</h2><div class="tablewrap"><table><thead><tr><th>Distance</th><th>Heure estimée</th><th>Temps écoulé</th></tr></thead><tbody id="results"><tr><td colspan="3">Aucun calcul pour le moment.</td></tr></tbody></table></div>
+<p class="note">Les horaires tiennent compte des pauses enregistrées. Pour une pause fixée par heure qui tombe pendant une pause précédente, elle est placée à la reprise du parcours.</p></section>
+</main><footer style="text-align:center;padding:12px;color:#66736d;font-size:.8rem">Version 3 – Gestion des pauses et horaires recalculés</footer>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const map=L.map('map').setView([47.4,-0.55],8);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
+let route=null,markers=[],track=[],total=0,pauses=[],nextPauseId=1,lastSchedule=null;
+function distance(a,b){const R=6371000,r=x=>x*Math.PI/180,dl=r(b.lat-a.lat),dn=r(b.lon-a.lon),q=Math.sin(dl/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.atan2(Math.sqrt(q),Math.sqrt(1-q))}
+function localDateTime(date,time,mins){return new Date(new Date(date+'T'+time+':00').getTime()+mins*60000)}
+function clock(d){return d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}
+function duration(m){let n=Math.round(m),h=Math.floor(n/60),r=n%60;return h?`${h} h ${String(r).padStart(2,'0')} min`:`${r} min`}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('interval').addEventListener('change',()=>{$('customBox').hidden=$('interval').value!=='custom'});
+$('pauseMode').addEventListener('change',()=>{
+ const byDistance=$('pauseMode').value==='distance';
+ $('pauseDistanceBox').hidden=!byDistance;$('pauseTimeBox').hidden=byDistance;
+});
+function renderPauses(){
+ if(!pauses.length){$('pauseList').innerHTML='<p class="note">Aucune pause enregistrée.</p>';return}
+ $('pauseList').innerHTML=pauses.map(p=>{
+  const pos=p.mode==='distance'?`${Number(p.position).toFixed(1)} km`:`à ${p.position}`;
+  return `<div class="pause-item"><div class="pause-head"><strong>${escapeHtml(p.type)} · ${pos}</strong><button type="button" data-delete="${p.id}">Supprimer</button></div><div>Durée : ${p.duration} min</div><div class="row"><button type="button" data-edit="${p.id}" style="background:#64716a">Modifier</button></div></div>`;
+ }).join('');
+ $('pauseList').querySelectorAll('[data-delete]').forEach(b=>b.addEventListener('click',()=>{pauses=pauses.filter(p=>p.id!==Number(b.dataset.delete));renderPauses();recalculateIfReady()}));
+ $('pauseList').querySelectorAll('[data-edit]').forEach(b=>b.addEventListener('click',()=>{
+  const p=pauses.find(x=>x.id===Number(b.dataset.edit));if(!p)return;
+  $('pauseMode').value=p.mode;$('pauseMode').dispatchEvent(new Event('change'));
+  if(p.mode==='distance')$('pauseDistance').value=p.position;else $('pauseTime').value=p.position;
+  $('pauseType').value=p.type;$('pauseDuration').value=p.duration;
+  pauses=pauses.filter(x=>x.id!==p.id);renderPauses();
+  $('pauseStatus').textContent='Pause chargée dans le formulaire : modifiez-la puis cliquez sur « Ajouter la pause ».';
+  recalculateIfReady();
+ }));
+}
+$('addPause').addEventListener('click',()=>{
+ if(!track.length){$('pauseStatus').textContent='Chargez d’abord un parcours GPX.';return}
+ const mode=$('pauseMode').value,position=mode==='distance'?Number($('pauseDistance').value):$('pauseTime').value,dur=Number($('pauseDuration').value),type=$('pauseType').value;
+ if(mode==='distance'&&(!Number.isFinite(position)||position<0||position>total/1000)){$('pauseStatus').textContent=`La distance doit être comprise entre 0 et ${(total/1000).toFixed(1)} km.`;return}
+ if(mode==='time'&&!position){$('pauseStatus').textContent='Indiquez l’heure de la pause.';return}
+ if(!Number.isInteger(dur)||dur<1||dur>600){$('pauseStatus').textContent='La durée doit être comprise entre 1 et 600 minutes.';return}
+ pauses.push({id:nextPauseId++,mode,position,duration:dur,type});
+ pauses.sort((a,b)=>a.mode===b.mode?(a.mode==='distance'?Number(a.position)-Number(b.position):String(a.position).localeCompare(String(b.position))):a.mode.localeCompare(b.mode));
+ renderPauses();$('pauseStatus').textContent=`${pauses.length} pause(s) enregistrée(s).`;recalculateIfReady();
+});
+$('file').addEventListener('change',async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{
+  $('status').textContent='Lecture du fichier…';
+  const xml=new DOMParser().parseFromString(await f.text(),'application/xml');
+  if(xml.querySelector('parsererror'))throw Error('Fichier GPX/XML illisible.');
+  let ns=[...xml.getElementsByTagNameNS('*','trkpt')];if(!ns.length)ns=[...xml.getElementsByTagNameNS('*','rtept')];
+  const pts=ns.map(n=>{const lat=Number(n.getAttribute('lat')),lon=Number(n.getAttribute('lon')),e=[...n.children].find(c=>c.localName==='ele'),ele=e?Number(e.textContent):null;return Number.isFinite(lat)&&Number.isFinite(lon)?{lat,lon,ele:Number.isFinite(ele)?ele:null}:null}).filter(Boolean);
+  if(pts.length<2)throw Error('Le GPX doit contenir au moins deux points de trace.');
+  track=[];total=0;let ascent=0;
+  pts.forEach((p,i)=>{if(i){total+=distance(pts[i-1],p);if(pts[i-1].ele!==null&&p.ele!==null&&p.ele>pts[i-1].ele)ascent+=p.ele-pts[i-1].ele}track.push({...p,m:total})});
+  if(route)map.removeLayer(route);markers.forEach(m=>map.removeLayer(m));markers=[];
+  const line=track.map(p=>[p.lat,p.lon]);route=L.polyline(line,{color:'#176b55',weight:5}).addTo(map);
+  markers.push(L.marker(line[0]).addTo(map).bindPopup('Départ'),L.marker(line[line.length-1]).addTo(map).bindPopup('Arrivée'));
+  map.fitBounds(route.getBounds(),{padding:[20,20]});
+  $('dist').textContent=(total/1000).toFixed(1)+' km';$('count').textContent=track.length.toLocaleString('fr-FR');$('gain').textContent=Math.round(ascent)+' m';
+  $('calc').disabled=false;$('addPause').disabled=false;$('status').textContent='Parcours chargé : '+f.name;$('calcStatus').textContent='Renseignez les paramètres puis lancez le calcul.';
+  $('results').innerHTML='<tr><td colspan="3">Lancez le calcul pour afficher les horaires.</td></tr>';
+  pauses=[];renderPauses();$('pauseStatus').textContent='Vous pouvez ajouter des pauses.';
+ }catch(err){$('status').textContent=err.message;$('calc').disabled=true;$('addPause').disabled=true}
+});
+function buildSchedule(date,time,speed,step){
+ const start=new Date(date+'T'+time+':00');if(Number.isNaN(start.getTime()))throw Error('Date ou heure de départ invalide.');
+ const totalKm=total/1000,rate=speed/60; // km per minute
+ const events=pauses.map(p=>({...p,used:false,requestedAt:p.mode==='time'?new Date(date+'T'+p.position+':00'):null}));
+ let t=0,km=0,log=[],warnings=[];
+ const maxLoops=events.length*3+20;
+ for(let loop=0;loop<maxLoops;loop++){
+  const pending=events.filter(e=>!e.used);
+  if(!pending.length)break;
+  let nextDist=pending.filter(e=>e.mode==='distance'&&Number(e.position)>=km-1e-8).sort((a,b)=>Number(a.position)-Number(b.position))[0];
+  let nextTime=pending.filter(e=>e.mode==='time').sort((a,b)=>a.requestedAt-b.requestedAt)[0];
+  let distMinutes=nextDist?Math.max(0,(Number(nextDist.position)-km)/rate):Infinity;
+  let timeMinutes=nextTime?Math.max(0,(nextTime.requestedAt-(start.getTime()+t*60000))/60000):Infinity;
+  if(!Number.isFinite(distMinutes)&&!Number.isFinite(timeMinutes))break;
+  if(timeMinutes<=distMinutes){
+   t+=timeMinutes;km=Math.min(totalKm,km+rate*timeMinutes);
+   nextTime.used=true;
+   if(nextTime.requestedAt.getTime()<start.getTime())warnings.push(`La pause « ${nextTime.type} » est antérieure au départ et a été placée au départ.`);
+   log.push({km,tStart:t,duration:nextTime.duration,type:nextTime.type,mode:'time',requested:nextTime.position});
+   t+=nextTime.duration;
+   if(km>=totalKm)warnings.push(`La pause « ${nextTime.type} » est prévue après l’arrivée.`);
+  }else{
+   t+=distMinutes;km=Math.min(totalKm,Number(nextDist.position));
+   nextDist.used=true;
+   log.push({km,tStart:t,duration:nextDist.duration,type:nextDist.type,mode:'distance',requested:nextDist.position});
+   t+=nextDist.duration;
+  }
+ }
+ const pauseAtKm=log.reduce((a,p)=>{a.push(p);return a},[]);
+ function elapsedAt(target){
+  let riding=target/speed*60,extra=0;
+  for(const p of pauseAtKm){if(p.km<=target+1e-8)extra+=p.duration}
+  return riding+extra;
+ }
+ const rows=[];
+ for(let kmMark=0;kmMark<totalKm-1e-8;kmMark+=step){
+  const mins=elapsedAt(kmMark);rows.push({km:kmMark,mins,dt:new Date(start.getTime()+mins*60000)});
+ }
+ const finalMins=elapsedAt(totalKm);rows.push({km:totalKm,mins:finalMins,dt:new Date(start.getTime()+finalMins*60000)});
+ return {rows,log,finalMins,warnings,start};
+}
+function recalculateIfReady(){if(track.length&&lastSchedule) $('calc').click()}
+$('reset').addEventListener('click',()=>{
+ if(route){map.removeLayer(route);route=null;}
+ markers.forEach(marker=>map.removeLayer(marker));markers=[];track=[];total=0;pauses=[];lastSchedule=null;nextPauseId=1;
+ $('file').value='';$('dist').textContent='—';$('count').textContent='—';$('gain').textContent='—';
+ $('calc').disabled=true;$('addPause').disabled=true;
+ $('status').textContent='Parcours effacé. Vous pouvez sélectionner un nouveau fichier GPX.';
+ $('calcStatus').textContent='Chargez un GPX pour commencer.';$('results').innerHTML='<tr><td colspan="3">Aucun parcours chargé.</td></tr>';
+ $('pauseStatus').textContent='Chargez un parcours GPX pour ajouter des pauses.';renderPauses();map.setView([47.4,-0.55],8);
+ $('date').value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);$('time').value='08:00';$('speed').value='20';$('interval').value='5';$('custom').value='3';$('customBox').hidden=true;
+});
+$('calc').addEventListener('click',()=>{
+ if(!track.length)return;
+ const date=$('date').value,time=$('time').value,speed=Number($('speed').value),v=$('interval').value,step=v==='custom'?Number($('custom').value):Number(v);
+ if(!date||!time){$('calcStatus').textContent='Indiquez la date et l’heure de départ.';return}
+ if(!Number.isFinite(speed)||speed<1||speed>60){$('calcStatus').textContent='La vitesse doit être comprise entre 1 et 60 km/h.';return}
+ if(!Number.isFinite(step)||step<=0||step>100){$('calcStatus').textContent='Vérifiez l’intervalle choisi.';return}
+ try{
+  const result=buildSchedule(date,time,speed,step);lastSchedule=result;
+  let rowsHtml=result.rows.map(r=>`<tr><td>${r.km.toFixed(1)} km</td><td>${clock(r.dt)}</td><td>${duration(r.mins)}</td></tr>`).join('');
+  if(result.log.length){
+   rowsHtml+=result.log.map(p=>{const dt=new Date(result.start.getTime()+p.tStart*60000);return `<tr><td>Pause · ${p.km.toFixed(1)} km</td><td>${clock(dt)} – ${clock(new Date(dt.getTime()+p.duration*60000))}</td><td>${escapeHtml(p.type)} · ${p.duration} min</td></tr>`}).join('');
+  }
+  $('results').innerHTML=rowsHtml;
+  const pauseTotal=result.log.reduce((s,p)=>s+p.duration,0),rideMins=total/1000/speed*60;
+  $('calcStatus').textContent=`${result.rows.length} horaires calculés · roulage : ${duration(rideMins)} · pauses : ${duration(pauseTotal)} · arrivée : ${clock(new Date(result.start.getTime()+result.finalMins*60000))}.`;
+  if(result.warnings.length)$('calcStatus').textContent+=' Attention : '+result.warnings.join(' ');
+ }catch(err){$('calcStatus').textContent=err.message}
+});
+const today=new Date();$('date').value=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
+</script></body></html>
