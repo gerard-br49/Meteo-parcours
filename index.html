@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="fr"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#176b55"><title>Météo Parcours GPX – V2</title>
+<meta name="theme-color" content="#176b55"><title>Météo Parcours GPX – V4</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f6f4;color:#26332d;font:16px Arial,sans-serif}
@@ -17,6 +17,15 @@ button{background:#176b55;color:white;border:0;border-radius:8px;padding:12px 16
 .tablewrap{overflow-x:auto}.pause-list{display:grid;gap:10px;margin-top:12px}.pause-item{border:1px solid #dce5df;border-radius:9px;padding:12px;background:#fbfdfb}.pause-fields{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;align-items:end}.pause-item button{padding:9px 12px;background:#9a4038}.pause-item .pause-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.pause-item .pause-head strong{color:#176b55}@media(max-width:700px){.pause-fields{grid-template-columns:1fr 1fr}.pause-fields .wide{grid-column:span 2}}table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{text-align:left;padding:9px;border-bottom:1px solid #e5eae7;white-space:nowrap}th{background:#eef5f1}
 @media(max-width:620px){.grid{grid-template-columns:1fr 1fr}.grid .last{grid-column:span 2}#map{height:48vh;min-height:280px}.stats{grid-template-columns:1fr 1fr}.stat:last-child{grid-column:span 2}}
 @media(max-width:390px){.grid{grid-template-columns:1fr}.grid .last{grid-column:auto}}
+
+.weather-table{max-height:520px;overflow:auto}
+.weather-note{font-size:.84rem;color:#64716a;line-height:1.45}
+.chartbox{margin:14px 0;padding:12px;border:1px solid #e1e8e4;border-radius:9px}
+.chartbox h3{font-size:.98rem;margin:0 0 8px}
+.chartbox canvas{display:block;width:100%;height:210px}
+.weather-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.weather-actions button{margin:0}
+@media(max-width:620px){.weather-table table{font-size:.82rem}.weather-table th,.weather-table td{padding:7px}}
 </style></head><body>
 <header><h1>Météo Parcours GPX</h1><div>Préparer la météo de votre randonnée à vélo</div></header>
 <main>
@@ -51,7 +60,19 @@ button{background:#176b55;color:white;border:0;border-radius:8px;padding:12px 16
 </section>
 <section class="panel"><h2>6. Horaires estimés</h2><div class="tablewrap"><table><thead><tr><th>Distance</th><th>Heure estimée</th><th>Temps écoulé</th></tr></thead><tbody id="results"><tr><td colspan="3">Aucun calcul pour le moment.</td></tr></tbody></table></div>
 <p class="note">Les horaires tiennent compte des pauses enregistrées. Pour une pause fixée par heure qui tombe pendant une pause précédente, elle est placée à la reprise du parcours.</p></section>
-</main><footer style="text-align:center;padding:12px;color:#66736d;font-size:.8rem">Version 3 – Gestion des pauses et horaires recalculés</footer>
+
+<section class="panel" id="weatherPanel"><h2>7. Météo le long du parcours</h2>
+<p class="weather-note">Après le calcul des horaires, récupérez les prévisions météo aux points de relevé. Les valeurs sont horaires : l'application retient l'heure de prévision la plus proche de votre passage. Une prévision peut donc différer de quelques minutes de l'heure calculée.</p>
+<div class="weather-actions"><button id="getWeather" type="button" disabled>Récupérer la météo</button><span id="weatherStatus" class="msg">Calculez d'abord les horaires de passage.</span></div>
+<div id="weatherResults" class="weather-table" style="margin-top:12px"></div>
+<div id="weatherCharts" hidden>
+<div class="chartbox"><h3>Précipitations (mm/h)</h3><canvas id="rainChart" width="900" height="230"></canvas></div>
+<div class="chartbox"><h3>Couverture nuageuse (%)</h3><canvas id="cloudChart" width="900" height="230"></canvas></div>
+<div class="chartbox"><h3>Vent et rafales (km/h)</h3><canvas id="windChart" width="900" height="230"></canvas></div>
+</div>
+<p class="weather-note">Source : Open-Meteo. Les prévisions dépendent des modèles météorologiques et ne constituent pas une garantie. Connexion Internet nécessaire.</p>
+</section>
+</main><footer style="text-align:center;padding:12px;color:#66736d;font-size:.8rem">Version 4 – Prévisions météo le long du parcours</footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -104,7 +125,7 @@ $('file').addEventListener('change',async e=>{
   let ns=[...xml.getElementsByTagNameNS('*','trkpt')];if(!ns.length)ns=[...xml.getElementsByTagNameNS('*','rtept')];
   const pts=ns.map(n=>{const lat=Number(n.getAttribute('lat')),lon=Number(n.getAttribute('lon')),e=[...n.children].find(c=>c.localName==='ele'),ele=e?Number(e.textContent):null;return Number.isFinite(lat)&&Number.isFinite(lon)?{lat,lon,ele:Number.isFinite(ele)?ele:null}:null}).filter(Boolean);
   if(pts.length<2)throw Error('Le GPX doit contenir au moins deux points de trace.');
-  track=[];total=0;let ascent=0;
+  track=[];total=0;lastSchedule=null;clearWeather();let ascent=0;
   pts.forEach((p,i)=>{if(i){total+=distance(pts[i-1],p);if(pts[i-1].ele!==null&&p.ele!==null&&p.ele>pts[i-1].ele)ascent+=p.ele-pts[i-1].ele}track.push({...p,m:total})});
   if(route)map.removeLayer(route);markers.forEach(m=>map.removeLayer(m));markers=[];
   const line=track.map(p=>[p.lat,p.lon]);route=L.polyline(line,{color:'#176b55',weight:5}).addTo(map);
@@ -113,7 +134,7 @@ $('file').addEventListener('change',async e=>{
   $('dist').textContent=(total/1000).toFixed(1)+' km';$('count').textContent=track.length.toLocaleString('fr-FR');$('gain').textContent=Math.round(ascent)+' m';
   $('calc').disabled=false;$('addPause').disabled=false;$('status').textContent='Parcours chargé : '+f.name;$('calcStatus').textContent='Renseignez les paramètres puis lancez le calcul.';
   $('results').innerHTML='<tr><td colspan="3">Lancez le calcul pour afficher les horaires.</td></tr>';
-  pauses=[];renderPauses();$('pauseStatus').textContent='Vous pouvez ajouter des pauses.';
+  pauses=[];renderPauses();clearWeather();$('pauseStatus').textContent='Vous pouvez ajouter des pauses.';
  }catch(err){$('status').textContent=err.message;$('calc').disabled=true;$('addPause').disabled=true}
 });
 function buildSchedule(date,time,speed,step){
@@ -160,7 +181,7 @@ function buildSchedule(date,time,speed,step){
 function recalculateIfReady(){if(track.length&&lastSchedule) $('calc').click()}
 $('reset').addEventListener('click',()=>{
  if(route){map.removeLayer(route);route=null;}
- markers.forEach(marker=>map.removeLayer(marker));markers=[];track=[];total=0;pauses=[];lastSchedule=null;nextPauseId=1;
+ markers.forEach(marker=>map.removeLayer(marker));markers=[];track=[];total=0;pauses=[];lastSchedule=null;nextPauseId=1;clearWeather();
  $('file').value='';$('dist').textContent='—';$('count').textContent='—';$('gain').textContent='—';
  $('calc').disabled=true;$('addPause').disabled=true;
  $('status').textContent='Parcours effacé. Vous pouvez sélectionner un nouveau fichier GPX.';
@@ -175,7 +196,7 @@ $('calc').addEventListener('click',()=>{
  if(!Number.isFinite(speed)||speed<1||speed>60){$('calcStatus').textContent='La vitesse doit être comprise entre 1 et 60 km/h.';return}
  if(!Number.isFinite(step)||step<=0||step>100){$('calcStatus').textContent='Vérifiez l’intervalle choisi.';return}
  try{
-  const result=buildSchedule(date,time,speed,step);lastSchedule=result;
+  const result=buildSchedule(date,time,speed,step);lastSchedule=result;clearWeather();
   let rowsHtml=result.rows.map(r=>`<tr><td>${r.km.toFixed(1)} km</td><td>${clock(r.dt)}</td><td>${duration(r.mins)}</td></tr>`).join('');
   if(result.log.length){
    rowsHtml+=result.log.map(p=>{const dt=new Date(result.start.getTime()+p.tStart*60000);return `<tr><td>Pause · ${p.km.toFixed(1)} km</td><td>${clock(dt)} – ${clock(new Date(dt.getTime()+p.duration*60000))}</td><td>${escapeHtml(p.type)} · ${p.duration} min</td></tr>`}).join('');
@@ -186,5 +207,119 @@ $('calc').addEventListener('click',()=>{
   if(result.warnings.length)$('calcStatus').textContent+=' Attention : '+result.warnings.join(' ');
  }catch(err){$('calcStatus').textContent=err.message}
 });
+
+// --- V4 : météo sur les points de passage (les calculs V3 restent inchangés) ---
+let weatherSamples=[];
+function clearWeather(){
+ weatherSamples=[];
+ $('getWeather').disabled=!lastSchedule;
+ $('weatherStatus').textContent=lastSchedule?'Horaires recalculés : vous pouvez récupérer la météo.':'Calculez d’abord les horaires de passage.';
+ $('weatherResults').innerHTML='';
+ $('weatherCharts').hidden=true;
+}
+function pointAtDistance(km){
+ const target=Math.max(0,Math.min(total,km*1000));
+ let lo=0,hi=track.length-1;
+ while(lo<hi){const mid=Math.floor((lo+hi)/2);if(track[mid].m<target)lo=mid+1;else hi=mid;}
+ const b=track[lo],a=track[Math.max(0,lo-1)];
+ if(!a||!b||a===b||b.m===a.m)return {lat:b.lat,lon:b.lon};
+ const f=(target-a.m)/(b.m-a.m);
+ return {lat:a.lat+(b.lat-a.lat)*f,lon:a.lon+(b.lon-a.lon)*f};
+}
+function compass(deg){
+ if(!Number.isFinite(deg))return '—';
+ return ['N','NE','E','SE','S','SO','O','NO'][Math.round(deg/45)%8]+' ('+Math.round(deg)+'°)';
+}
+function fmt(v,d=1){return Number.isFinite(v)?Number(v).toFixed(d).replace('.',','):'—'}
+function apiLocalDate(d){return new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);}
+function nearestHourIndex(times,dt){
+ let best=-1,delta=Infinity;
+ const target=dt.getTime();
+ for(let i=0;i<times.length;i++){
+  const t=new Date(times[i]).getTime(),diff=Math.abs(t-target);
+  if(Number.isFinite(t)&&diff<delta){delta=diff;best=i;}
+ }
+ return best;
+}
+function drawWeatherChart(id,series,unit){
+ const c=$(id),ctx=c.getContext('2d'),w=c.width,h=c.height,pad={l:48,r:18,t:18,b:34};
+ ctx.clearRect(0,0,w,h);
+ const vals=series.flatMap(s=>s.values.filter(Number.isFinite));
+ if(!vals.length){ctx.fillStyle='#64716a';ctx.fillText('Données indisponibles',pad.l,35);return;}
+ const max=Math.max(1,...vals)*1.12,min=Math.min(0,...vals),x0=pad.l,x1=w-pad.r,y0=pad.t,y1=h-pad.b;
+ ctx.strokeStyle='#dce5df';ctx.lineWidth=1;
+ for(let n=0;n<=4;n++){const y=y1-(y1-y0)*n/4;ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x1,y);ctx.stroke();ctx.fillStyle='#64716a';ctx.font='13px Arial';ctx.fillText(fmt(min+(max-min)*n/4,0),5,y+4);}
+ series.forEach((s,si)=>{
+  ctx.strokeStyle=['#176b55','#d17b28'][si]||'#176b55';ctx.lineWidth=2.5;ctx.beginPath();let started=false;
+  s.values.forEach((v,i)=>{if(!Number.isFinite(v))return;const x=x0+(x1-x0)*(series[0].values.length<=1?0:i/(series[0].values.length-1)),y=y1-(v-min)/(max-min||1)*(y1-y0);if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);});ctx.stroke();
+ });
+ ctx.fillStyle='#52615a';ctx.font='13px Arial';ctx.fillText('Départ',x0,y1+23);ctx.fillText('Arrivée',x1-48,y1+23);
+ let lx=x0;series.forEach((s,i)=>{ctx.fillStyle=['#176b55','#d17b28'][i]||'#176b55';ctx.fillRect(lx,y0-7,16,3);ctx.fillStyle='#26332d';ctx.fillText(s.name,lx+21,y0);lx+=Math.min(260,90+s.name.length*7);});
+ ctx.fillStyle='#52615a';ctx.fillText(unit,x0,y0+16);
+}
+function renderWeather(data){
+ const rows=data.map(x=>`<tr><td>${x.km.toFixed(1)} km</td><td>${clock(x.dt)}</td><td>${fmt(x.temp)} °C</td><td>${fmt(x.rain)} mm</td><td>${fmt(x.humidity,0)} %</td><td>${fmt(x.cloud,0)} %</td><td>${fmt(x.wind)} km/h</td><td>${compass(x.direction)}</td><td>${fmt(x.gust)} km/h</td></tr>`).join('');
+ $('weatherResults').innerHTML='<table><thead><tr><th>Distance</th><th>Passage</th><th>Temp.</th><th>Pluie</th><th>Humidité</th><th>Nuages</th><th>Vent</th><th>Direction</th><th>Rafales</th></tr></thead><tbody>'+rows+'</tbody></table>';
+ $('weatherCharts').hidden=false;
+ drawWeatherChart('rainChart',[{name:'Précipitations',values:data.map(x=>x.rain)}],'mm/h');
+ drawWeatherChart('cloudChart',[{name:'Nuages',values:data.map(x=>x.cloud)}],'%');
+ drawWeatherChart('windChart',[{name:'Vent',values:data.map(x=>x.wind)},{name:'Rafales',values:data.map(x=>x.gust)}],'km/h');
+}
+$('getWeather').addEventListener('click',async()=>{
+ if(!lastSchedule||!track.length)return;
+ const btn=$('getWeather');btn.disabled=true;
+ $('weatherStatus').textContent='Préparation des points météo…';
+ $('weatherResults').innerHTML='';$('weatherCharts').hidden=true;
+ try{
+  const samples=lastSchedule.rows.map(r=>({km:r.km,dt:r.dt,kind:'route'}));
+  lastSchedule.log.forEach(p=>samples.push({km:p.km,dt:new Date(lastSchedule.start.getTime()+p.tStart*60000),kind:'pause'}));
+  samples.sort((a,b)=>a.km-b.km||a.dt-b.dt);
+  const unique=[],seen=new Set();
+  samples.forEach(s=>{const key=s.km.toFixed(3)+'|'+s.dt.getTime();if(!seen.has(key)){seen.add(key);unique.push({...s,...pointAtDistance(s.km)});}});
+  if(!unique.length)throw Error('Aucun point de passage disponible.');
+  const today=new Date();today.setHours(0,0,0,0);
+  const departure=new Date(lastSchedule.start);departure.setHours(0,0,0,0);
+  const lastDay=new Date(unique[unique.length-1].dt);lastDay.setHours(0,0,0,0);
+  const horizon=new Date(today);horizon.setDate(horizon.getDate()+15);
+  if(departure<today)throw Error('La date de départ est passée : cette version récupère les prévisions, pas les archives météo.');
+  if(lastDay>horizon)throw Error('Le parcours dépasse la période de prévision disponible (jusqu’à 16 jours selon Open-Meteo).');
+  $('weatherStatus').textContent='Interrogation du service météo…';
+  const collected=[];
+  for(let offset=0;offset<unique.length;offset+=20){
+   const batch=unique.slice(offset,offset+20);
+   const url=new URL('https://api.open-meteo.com/v1/forecast');
+   url.searchParams.set('latitude',batch.map(x=>x.lat.toFixed(4)).join(','));
+   url.searchParams.set('longitude',batch.map(x=>x.lon.toFixed(4)).join(','));
+   url.searchParams.set('hourly','temperature_2m,precipitation,relative_humidity_2m,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m');
+   url.searchParams.set('timezone','Europe/Paris');
+   url.searchParams.set('wind_speed_unit','kmh');
+   url.searchParams.set('forecast_days','16');
+   url.searchParams.set('start_date',apiLocalDate(batch.reduce((a,x)=>x.dt<a?x.dt:a,batch[0].dt)));
+   url.searchParams.set('end_date',apiLocalDate(batch.reduce((a,x)=>x.dt>a?x.dt:a,batch[0].dt)));
+   const response=await fetch(url);
+   if(!response.ok)throw Error('Le service météo a répondu avec une erreur HTTP '+response.status+'.');
+   const payload=await response.json();
+   const locations=Array.isArray(payload)?payload:[payload];
+   if(locations.length!==batch.length)throw Error('Réponse météo incomplète pour les points du parcours.');
+   locations.forEach((loc,i)=>{
+    if(!loc.hourly||!loc.hourly.time)throw Error('Prévisions horaires indisponibles pour un point du parcours.');
+    const sample=batch[i],ix=nearestHourIndex(loc.hourly.time,sample.dt);
+    if(ix<0)throw Error('Aucun horaire météo correspondant au passage.');
+    const h=loc.hourly;
+    collected.push({...sample,
+     temp:h.temperature_2m?.[ix],rain:h.precipitation?.[ix],humidity:h.relative_humidity_2m?.[ix],
+     cloud:h.cloud_cover?.[ix],wind:h.wind_speed_10m?.[ix],direction:h.wind_direction_10m?.[ix],gust:h.wind_gusts_10m?.[ix]
+    });
+   });
+   $('weatherStatus').textContent=`Prévisions reçues : ${Math.min(offset+20,unique.length)} / ${unique.length} points.`;
+  }
+  weatherSamples=collected.sort((a,b)=>a.km-b.km||a.dt-b.dt);
+  renderWeather(weatherSamples);
+  $('weatherStatus').textContent=`Météo récupérée pour ${weatherSamples.length} points. Valeurs horaires les plus proches des passages estimés.`;
+ }catch(err){
+  $('weatherStatus').textContent=err.message||'Impossible de récupérer les prévisions météo.';
+ }finally{btn.disabled=false;}
+});
+
 const today=new Date();$('date').value=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
 </script></body></html>
