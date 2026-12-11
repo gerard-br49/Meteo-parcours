@@ -293,7 +293,7 @@ $('getWeather').addEventListener('click',async()=>{
    url.searchParams.set('hourly','temperature_2m,precipitation,relative_humidity_2m,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m');
    url.searchParams.set('timezone','Europe/Paris');
    url.searchParams.set('wind_speed_unit','kmh');
-   url.searchParams.set('forecast_days','16');
+   // Les dates start_date/end_date sont utilisées : ne pas ajouter forecast_days en même temps.
    url.searchParams.set('start_date',apiLocalDate(batch.reduce((a,x)=>x.dt<a?x.dt:a,batch[0].dt)));
    url.searchParams.set('end_date',apiLocalDate(batch.reduce((a,x)=>x.dt>a?x.dt:a,batch[0].dt)));
    const response=await fetch(url);
